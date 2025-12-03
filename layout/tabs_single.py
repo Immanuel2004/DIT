@@ -126,7 +126,7 @@ def render_single_tabs():
 
 
     with tab1:
-        st.header("📊 Dataset Summary & Column Selection")
+        st.header(" Dataset Summary & Column Selection")
 
 
     with tab2:
@@ -384,4 +384,5 @@ def render_single_tabs():
             st.balloons()
 
     with tab5:
-        st.subheader('Business Dashboard')
+        st.header('Business Dashboard')
+        

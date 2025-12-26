@@ -17,6 +17,7 @@ langchain
 langchain-openai
 bcrypt
 mysql-connector-python
+groq
 pymongo
 matplotlib
 kaleido

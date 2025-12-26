@@ -4,6 +4,8 @@ from utils.insight_suggester import generate_insights
 from utils.chat_handler import handle_user_query_dynamic
 from utils.error_handler import safe_llm_call
 import pandas as pd
+import numpy as np
+
 from utils.column_selector import get_important_columns
 from utils.llm_selector import get_llm
 import re
@@ -19,7 +21,7 @@ import pandas as pd
 from utils.column_selector import get_important_columns
 from utils.llm_selector import get_llm
 from utils.pdf_exporter_comparision import generate_pdf_report_comparison
-import matplotlib.pylab as plt
+import matplotlib.pyplot as plt
 import hashlib
 from utils.visualizer import visualize_comparison_overlay  
 
@@ -160,8 +162,15 @@ def render_comparison_tabs():
     df2 = compare_session["df2"]
 
     st.success(f"Currently Comparing: {compare_key}")
+    tab1, tab2, tab3, tab4, tab5 = st.tabs([
+            "Dataset Previews",
+            "ML Model Training & Evaluation",
+            "Comparison Insights",
+            "Visualizations",
+            "Business Dashboard & Export"
+        ])
 
-    tab1, tab2, tab3 = st.tabs(["Dataset Previews", "Comparison Insights", "Visualizations"])
+
 
     with tab1:
         st.header("Dataset Previews")
@@ -206,32 +215,54 @@ def render_comparison_tabs():
         if not common_cols:
             st.warning("No common columns found between both datasets.")
             st.stop()
-      
-
-    with tab3:
-        st.header("Comparison Visualizations")
-        x_axis = st.selectbox("Select X-Axis for Comparison", common_cols, key="compare_x_axis")
-        y_axis = st.selectbox("Select Y-Axis for Comparison", common_cols, key="compare_y_axis")
-        chart_type = st.selectbox("Chart Type", ["bar", "line", "scatter"], key="compare_chart")
-        layout = st.radio("Layout", ["Overlay", "Side-by-Side"], horizontal=True, key="compare_layout")
-
-        if x_axis and y_axis:
-            try:
-                if layout == "Overlay":
-                    fig, explanation = visualize_comparison_overlay(df1, df2, x_axis, y_axis, "Dataset 1", "Dataset 2", chart_type)
-                    st.plotly_chart(fig, use_container_width=True)
-                    compare_session["visualization_history"].append(f"{chart_type} chart: {x_axis} vs {y_axis} (Overlay)")
-                    st.caption(explanation)
-                else:
-                    fig1, fig2 = visualize_comparison_side_by_side(df1, df2, x_axis, y_axis, chart_type)
-                    col1, col2 = st.columns(2)
-                    col1.plotly_chart(fig1, use_container_width=True)
-                    col2.plotly_chart(fig2, use_container_width=True)
-                    compare_session["visualization_history"].append(f"{chart_type} chart: {x_axis} vs {y_axis} (Side-by-Side)")
-            except Exception as e:
-                st.error(f"Comparison visualization failed: {e}")
 
     with tab2:
+        st.header('ML Model Training & Evaluation')
+        from utils.ml_engine import run_ml, explain_model, save_trained_model
+        import shap 
+
+        st.info("Train a machine learning model on one of the datasets.")
+
+        ds_choice = st.radio("Select Dataset", ["Dataset 1", "Dataset 2"], key="comp_ml_ds_choice", horizontal=True)
+        active_df = df1 if ds_choice == "Dataset 1" else df2
+        
+        c1, c2 = st.columns(2)
+        with c1:
+            target_col = st.selectbox(f"Select Target ({ds_choice})", active_df.columns, key="comp_ml_target")
+        with c2:
+            problem_type = st.selectbox("Problem Type", ["Classification", "Regression"], key="comp_ml_type")
+
+        model_options = ["Random Forest", "Logistic Regression"] if problem_type == "Classification" else ["Random Forest", "Linear Regression"]
+        model_name = st.selectbox("Select Model", model_options, key="comp_ml_model")
+
+        if st.button(f"Train Model on {ds_choice}", key="comp_train_btn"):
+            with st.spinner("Training..."):
+                results = run_ml(active_df, target_col, problem_type.lower(), model_name)
+            
+            if "error" in results:
+                st.error(results["error"])
+            else:
+                st.success("Model Trained Successfully!")
+                st.session_state[f"trained_model_comp_{ds_choice}"] = results
+
+                st.subheader("Performance Metrics")
+                st.json(results["metrics"])
+
+                st.subheader("Global Explanations (SHAP)")
+                explainer, shap_values = explain_model(results["model"], results["X_train"], results["X_test"])
+                if shap_values is not None:
+                    try:
+                        fig_shap, ax = plt.subplots()
+                        if isinstance(shap_values, list):
+                            shap.summary_plot(shap_values[1], results["X_test"], show=False)
+                        else:
+                            shap.summary_plot(shap_values, results["X_test"], show=False)
+                        st.pyplot(fig_shap)
+                    except Exception as e:
+                        st.warning(f"SHAP Plot error: {e}")
+    
+
+    with tab3:
      st.header("Comparison Insights")
 
      merged_df = pd.concat([df1.assign(dataset="Dataset 1"), df2.assign(dataset="Dataset 2")])
@@ -246,9 +277,7 @@ def render_comparison_tabs():
                     st.markdown(f"**{insight['question']}**")
                     st.markdown(insight["result"])
                     if any(term in insight["result"].lower() for term in ["graph", "visual", "chart", "plot"]):
-                    # if "graph" in insight["result"].lower() or "visual" in insight["result"].lower() or "chart" in insight["result"].lower() or "plot" in insight["result"].lower():
                             try:
-                                # Very basic detection of x/y axis from the answer text
                                 x_axis, y_axis = None, None
                                 for col in compare_session["final_cols1"]:
                                     if col.lower() in insight["result"].lower():
@@ -279,10 +308,6 @@ def render_comparison_tabs():
                                     image_path_2 = f"generated_plots/{hash_name}_2.png"
                                     pio.write_image(fig2, image_path_2)
 
-                                    # image_path_1 = f"generated_plots/{hashlib.md5(insight['question'].encode()).hexdigest()}.png"
-                                    # image_path_2 = f"generated_plots/{hashlib.md5((insight['question'] + '_2').encode()).hexdigest()}.png"
-                                    # pio.write_image(fig1, image_path_1)  # save first plot as representation\
-                                    # pio.write_image(fig2, image_path_2.replace(".png", "_2.png"))  # save second plot as representation
 
                                     insight["image_path_1"] = image_path_1
                                     insight["image_path_2"] = image_path_2
@@ -487,11 +512,202 @@ def render_comparison_tabs():
             # save_chat(st.session_state.username + "_comparison", compare_prompt, result)
             st.rerun()
 
-    col1, col2 = st.columns(2)
 
-    with col1:
-        st.markdown("### Export Report")
-        if st.button("Export Comparison Report", key="export_pdf_compare"):
+
+    with tab4:
+        st.header("Comparison Visualizations")
+        x_axis = st.selectbox("Select X-Axis for Comparison", common_cols, key="compare_x_axis")
+        y_axis = st.selectbox("Select Y-Axis for Comparison", common_cols, key="compare_y_axis")
+        chart_type = st.selectbox("Chart Type", ["bar", "line", "scatter"], key="compare_chart")
+        layout = st.radio("Layout", ["Overlay", "Side-by-Side"], horizontal=True, key="compare_layout")
+
+        if x_axis and y_axis:
+            try:
+                if layout == "Overlay":
+                    fig, explanation = visualize_comparison_overlay(df1, df2, x_axis, y_axis, "Dataset 1", "Dataset 2", chart_type)
+                    st.plotly_chart(fig, use_container_width=True)
+                    compare_session["visualization_history"].append(f"{chart_type} chart: {x_axis} vs {y_axis} (Overlay)")
+                    st.caption(explanation)
+                else:
+                    fig1, fig2 = visualize_comparison_side_by_side(df1, df2, x_axis, y_axis, chart_type)
+                    col1, col2 = st.columns(2)
+                    col1.plotly_chart(fig1, use_container_width=True)
+                    col2.plotly_chart(fig2, use_container_width=True)
+                    compare_session["visualization_history"].append(f"{chart_type} chart: {x_axis} vs {y_axis} (Side-by-Side)")
+            except Exception as e:
+                st.error(f"Comparison visualization failed: {e}")
+
+    with tab5:
+        st.header('Advanced Business Dashboard & Export')
+        
+        # --- Overview KPIs ---
+    with tab5:
+        st.header('Advanced Business Dashboard & Export')
+        
+        # --- Overview KPIs ---
+        with st.container(border=True):
+            st.subheader("Comparison Overview")
+            k1, k2, k3, k4 = st.columns(4)
+            k1.metric("Rows (D1 vs D2)", f"{df1.shape[0]} / {df2.shape[0]}", delta=int(df2.shape[0]) - int(df1.shape[0]))
+            k2.metric("Columns (D1 vs D2)", f"{df1.shape[1]} / {df2.shape[1]}", delta=int(df2.shape[1]) - int(df1.shape[1]))
+            k3.metric("Common Columns", len(common_cols))
+            
+            # Unique columns calc
+            unique_d1 = len(set(df1.columns) - set(df2.columns))
+            unique_d2 = len(set(df2.columns) - set(df1.columns))
+            k4.metric("Unique Columns (D1 / D2)", f"{unique_d1} / {unique_d2}")
+        
+        # --- Column Overlap Visual ---
+        st.divider()
+        c1, c2 = st.columns([1, 2])
+        with c1:
+            st.markdown("**Column Intersection**")
+            # Simple bar chart for intersection
+            overlap_df = pd.DataFrame({
+                "Category": ["Common", f"Unique to {compare_session.get('dataset1_name', 'Dataset 1')}", f"Unique to {compare_session.get('dataset2_name', 'Dataset 2')}"],
+                "Count": [len(common_cols), unique_d1, unique_d2]
+            })
+            fig_overlap = px.bar(overlap_df, x="Category", y="Count", color="Category", title="Column Overlap")
+            st.plotly_chart(fig_overlap, use_container_width=True)
+            
+        with c2:
+            st.markdown("**Data Type Comparison (Common columns)**")
+            # Check for type mismatches
+            mismatches = []
+            for col in common_cols:
+                t1 = str(df1[col].dtype)
+                t2 = str(df2[col].dtype)
+                if t1 != t2:
+                    mismatches.append({"Column": col, "D1 Type": t1, "D2 Type": t2})
+            
+            if mismatches:
+                st.warning(f"Found {len(mismatches)} column type mismatches.")
+                st.dataframe(pd.DataFrame(mismatches), use_container_width=True)
+            else:
+                st.success("All common columns have matching data types.")
+
+        # --- Distribution Comparison (Drift Analysis) ---
+        st.divider()
+        st.subheader("Distribution Drift Analysis (Common Numeric Columns)")
+        
+        common_numeric = [c for c in common_cols if pd.api.types.is_numeric_dtype(df1[c]) and pd.api.types.is_numeric_dtype(df2[c])]
+        
+        if common_numeric:
+            drift_col = st.selectbox("Select Column to Compare Distribution", common_numeric, key="dash_compare_dist")
+            
+            # Prepare data for overlay
+            d1_series = df1[drift_col].dropna().to_frame()
+            d1_series["Source"] = "Dataset 1"
+            d2_series = df2[drift_col].dropna().to_frame()
+            d2_series["Source"] = "Dataset 2"
+            
+            drift_df = pd.concat([d1_series, d2_series], axis=0)
+            
+            c_drift1, c_drift2 = st.columns(2)
+            with c_drift1:
+                 fig_hist_overlay = px.histogram(drift_df, x=drift_col, color="Source", barmode="overlay", title=f"Histogram Overlay: {drift_col}", opacity=0.6)
+                 st.plotly_chart(fig_hist_overlay, use_container_width=True)
+            with c_drift2:
+                 fig_box_compare = px.box(drift_df, x="Source", y=drift_col, color="Source", title=f"Boxplot Comparison: {drift_col}")
+                 st.plotly_chart(fig_box_compare, use_container_width=True)
+        else:
+            st.info("No common numeric columns available for drift analysis.")
+
+        # --- Missing Values Comparison ---
+        st.divider()
+        st.subheader("Missing Values Comparison")
+        
+        missing_d1 = df1[common_cols].isnull().mean().reset_index()
+        missing_d1.columns = ["Column", "Missing Pct"]
+        missing_d1["Dataset"] = "Dataset 1"
+
+        missing_d2 = df2[common_cols].isnull().mean().reset_index()
+        missing_d2.columns = ["Column", "Missing Pct"]
+        missing_d2["Dataset"] = "Dataset 2"
+        
+        missing_compare = pd.concat([missing_d1, missing_d2])
+        # Filter for only columns that have missing values in at least one dataset
+        cols_with_missing = missing_compare[missing_compare["Missing Pct"] > 0]["Column"].unique()
+        
+        if len(cols_with_missing) > 0:
+            missing_compare = missing_compare[missing_compare["Column"].isin(cols_with_missing)]
+            fig_missing_comp = px.bar(missing_compare, x="Column", y="Missing Pct", color="Dataset", barmode="group", title="Percentage of Missing Values (Common Columns)")
+            st.plotly_chart(fig_missing_comp, use_container_width=True)
+        else:
+            st.success("No missing values found in common columns for either dataset.")
+
+        # --- Correlation Difference ---
+        st.divider()
+        st.subheader("Correlation Change Analysis")
+        
+        if len(common_numeric) > 1:
+            try:
+                corr1 = df1[common_numeric].corr()
+                corr2 = df2[common_numeric].corr()
+                
+                # Difference matrix
+                corr_diff = (corr1 - corr2).abs()
+                
+                st.caption("Showing ABSOLUTE difference in correlation coefficients (|Corr1 - Corr2|). Darker red means relationship changed significantly.")
+                fig_corr_diff = px.imshow(corr_diff, text_auto=".2f", aspect="auto", color_continuous_scale='Reds', title="Correlation Shift Magnitude")
+                st.plotly_chart(fig_corr_diff, use_container_width=True)
+            except Exception as e:
+                st.warning(f"Could not compute correlation diff: {e}")
+        else:
+            st.info("Not enough common numeric columns.")
+
+        st.divider()
+
+        # --- Outlier Comparison ---
+        st.subheader("Outlier Comparison (IQR Method)")
+        
+        if common_numeric:
+            outlier_comp_col = st.selectbox("Select Column for Outlier Check", common_numeric, key="dash_outlier_comp")
+            
+            def get_outlier_count(df_in, col):
+                Q1 = df_in[col].quantile(0.25)
+                Q3 = df_in[col].quantile(0.75)
+                IQR = Q3 - Q1
+                lower = Q1 - 1.5 * IQR
+                upper = Q3 + 1.5 * IQR
+                return df_in[(df_in[col] < lower) | (df_in[col] > upper)].shape[0]
+
+            c1_out, c2_out = get_outlier_count(df1, outlier_comp_col), get_outlier_count(df2, outlier_comp_col)
+            
+            oc1, oc2 = st.columns(2)
+            oc1.metric("Outliers in Dataset 1", c1_out)
+            oc2.metric("Outliers in Dataset 2", c2_out, delta=int(c2_out)-int(c1_out), delta_color="inverse")
+        
+        # --- Statistical Significance Testing ---
+        st.divider()
+        st.subheader("Statistical Significance Testing (KS Test)")
+        
+        if common_numeric:
+            stat_col = st.selectbox("Select Column for KS-Test", common_numeric, key="dash_stat_col")
+            from scipy import stats
+            
+            d1_clean = df1[stat_col].dropna()
+            d2_clean = df2[stat_col].dropna()
+            
+            try:
+                ks_stat, p_value = stats.ks_2samp(d1_clean, d2_clean)
+                
+                s1, s2 = st.columns(2)
+                s1.metric("KS Statistic", f"{ks_stat:.4f}")
+                s2.metric("P-Value", f"{p_value:.4e}")
+                
+                if p_value < 0.05:
+                    st.error(f"**Significant Difference** (p < 0.05). The distributions of '{stat_col}' in the two datasets are likely DIFFERENT.")
+                else:
+                    st.success(f"**No Significant Difference** (p >= 0.05). The distributions of '{stat_col}' appears SIMILAR.")
+            except Exception as e:
+                st.error(f"Statistical test failed: {e}")
+        
+        st.divider()
+        
+        st.subheader("Export Comparison Report")
+        
+        if st.button("Generate & Download PDF Comparison", key="export_pdf_compare_tab5"):
             try:
                 compare_session["name"] = st.session_state["current_compare"] 
                 st.session_state["comparison_insight_results"] = compare_session.get("insights", [])

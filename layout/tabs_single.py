@@ -1,6 +1,8 @@
 import streamlit as st
 import os
 import pandas as pd
+import numpy as np
+
 import re
 import json
 from utils.column_selector import get_important_columns
@@ -11,7 +13,14 @@ from utils.llm_selector import get_llm
 from utils.chat_handler import handle_user_query_dynamic
 from utils.error_handler import safe_llm_call
 from utils.pdf_exporter import generate_pdf_report, export_to_pptx
+from utils.ml_engine import save_trained_model,run_ml,explain_model
 import plotly.express as px
+from sklearn.impute import SimpleImputer
+from sklearn.cluster import KMeans
+from sklearn.decomposition import PCA
+import shap
+
+
 # from mongo_db.mongo_handler import save_chat,load_user_chats 
 def inject_auth_css():
     st.markdown("""
@@ -110,100 +119,276 @@ def render_single_tabs():
 
     session = st.session_state["dataset_sessions"][st.session_state["current_session"]]
     df = session["df"]
-    tab1, tab2, tab3  = st.tabs(["Data Preview", "Insights", "Visualizations"])
+    tab1, tab2, tab3, tab4, tab5 = st.tabs([
+    "Data Information & EDA",         
+    "ML Model Training & Evaluation", 
+    "Insights",              
+    "Model Visualizations",          
+    "Business Dashboard & Export"    
+])
+
 
     with tab1:
         st.header("Dataset Summary & Column Selection")
-
-        st.write(f"Total Rows: {df.shape[0]}")
-        st.write(f"Total Columns: {df.shape[1]}")
+        
+        with st.container(border=True):
+            col1, col2, col3 = st.columns(3)
+            col1.metric("Total Rows", df.shape[0])
+            col2.metric("Total Columns", df.shape[1])
+            col3.metric("Memory Usage (MB)", round(df.memory_usage(deep=True).sum() / 1024 / 1024, 2))
 
         st.subheader("Dataset Preview")
         sample_rows = st.slider("Preview Rows Limit", 0, 100, 10, key="sample_rows_single")
         st.dataframe(df.head(sample_rows), use_container_width=True)
 
-        st.subheader("Column Selection")
-        important_cols = get_important_columns(df.to_csv(index=False))
-        user_selected_cols = st.multiselect("Select Additional Columns", df.columns.tolist(), default=important_cols)
+        st.subheader("Intelligent Column Selection")
+        st.info("The system automatically selects the most relevant columns for analysis. You can modify this selection below.")
+        
+        # Ensure we don't re-run the intense AI selection on every rerun if already done
+        if "ai_suggested_columns" not in session:
+             with st.spinner("AI is analyzing columns..."):
+                try:
+                    # Taking a subset for prompt efficiency
+                    preview_csv = df.head(10).to_csv(index=False)
+                    suggested_cols = get_important_columns(preview_csv, "groq")
+                    # Clean up suggested columns
+                    suggested_cols = [c.strip() for c in suggested_cols if c.strip() in df.columns]
+                    session["ai_suggested_columns"] = suggested_cols
+                except Exception as e:
+                    st.warning(f"AI Column selection failed: {e}. Defaulting to all columns.")
+                    session["ai_suggested_columns"] = df.columns.tolist()
 
-        final_cols = list(set(important_cols + user_selected_cols))
+        important_cols = session["ai_suggested_columns"]
+        
+        user_selected_cols = st.multiselect(
+            "Select Columns for Analysis", 
+            df.columns.tolist(), 
+            default=important_cols,
+            key="single_col_select"
+        )
+
+        final_cols = list(set(user_selected_cols))
         session["column_selection"] = final_cols
 
-        st.write(f"Selected Columns: {final_cols}")
-        st.dataframe(df[final_cols].head(), use_container_width=True)
-    
-    with tab2:
-        st.header("Insights")
+        st.write(f"**{len(final_cols)} Columns Selected:**")
+        st.code(", ".join(final_cols))
+        
+        st.markdown("#### Selected Data Preview")
+        st.dataframe(df[final_cols].head(5), use_container_width=True)
 
-        col_left, col_right = st.columns([7, 3], gap="large")
+
+    with tab2:
+        st.header("ML Model Training & Evaluation")
+        
+        col1, col2 = st.columns(2)
+        with col1:
+            target_col = st.selectbox("Select Target Column", df.columns, key="ml_target")
+        with col2:
+            problem_type = st.selectbox("Problem Type", ["Classification", "Regression"], key="ml_type")
+
+        model_options = ["Random Forest", "Logistic Regression"] if problem_type == "Classification" else ["Random Forest", "Linear Regression"]
+        model_name = st.selectbox("Select Model", model_options, key="ml_model")
+
+        if st.button("Train Model", key="train_btn"):
+            with st.spinner("Training Model..."):
+                # Simple heuristic to determine if classification is valid
+                if problem_type == "Classification" and df[target_col].nunique() > 20: 
+                     st.warning("Selected target has many unique values for classification. Switching to Regression might be better, or ensure this is categorical.")
+                
+                results = run_ml(df, target_col, problem_type.lower(), model_name)
+
+            if "error" in results:
+                st.error(results["error"])
+            else:
+                st.success("Model Trained Successfully!")
+                st.session_state["trained_model"] = results
+
+                # Metrics
+                st.subheader("Model Performance")
+                st.json(results["metrics"])
+
+                # SHAP
+                st.subheader("Feature Importance")
+                explainer, shap_values = explain_model(results["model"], results["X_train"], results["X_test"])
+                
+                if shap_values is not None:
+                   import matplotlib.pyplot as plt
+                   try:
+                       fig_shap, ax = plt.subplots()
+                       # Handle different shap_values structures (list for classification vs array for regression)
+                       if isinstance(shap_values, list):
+                            shap.summary_plot(shap_values[1], results["X_test"], show=False) # Class 1
+                       else:
+                            shap.summary_plot(shap_values, results["X_test"], show=False)
+                       st.pyplot(fig_shap)
+                   except Exception as e:
+                       st.warning(f"Could not render SHAP plot: {e}")
+                
+                if st.button("Save Model"):
+                    path = save_trained_model(results["model"])
+                    st.success(f"Model saved to {path}")
+
+                st.divider()
+                st.divider()
+                st.subheader("What-If Simulator")
+                st.info("Adjust the feature values below to simulate a new prediction.")
+                
+                # --- What-If Simulator ---
+                # Create input widgets for each feature in X_test
+                input_data = {}
+                X_template = results["X_test"].iloc[0] # Use first row as template for types
+                
+                sim_col1, sim_col2 = st.columns(2)
+                cols = results["feature_names"]
+                
+                for i, col in enumerate(cols):
+                    # Distribute inputs across 2 columns
+                    with (sim_col1 if i % 2 == 0 else sim_col2):
+                        # check type
+                        if pd.api.types.is_numeric_dtype(results["X_test"][col]):
+                            min_val = float(results["X_test"][col].min())
+                            max_val = float(results["X_test"][col].max())
+                            mean_val = float(results["X_test"][col].mean())
+                            input_data[col] = st.slider(f"{col}", min_val, max_val, mean_val, key=f"sim_{col}")
+                        else:
+                            # For categorical encoded columns, this might be tricky without the original encoder.
+                            # Assuming numeric input for now as current preprocess encodes everything to numbers.
+                            # Ideally, we would map back to original labels if we stored them.
+                            # For now, treat as numeric input (LabelEncoded)
+                            min_val = float(results["X_test"][col].min())
+                            max_val = float(results["X_test"][col].max())
+                            input_data[col] = st.slider(f"{col} (Encoded)", min_val, max_val, min_val, key=f"sim_{col}")
+
+                # Create DF for prediction
+                sim_df = pd.DataFrame([input_data])
+                
+                # Real-time Prediction
+                try:
+                    prediction = results["model"].predict(sim_df)[0]
+                    st.markdown("### Simulated Prediction:")
+                    
+                    if problem_type == "Classification":
+                         st.metric("Predicted Class", f"{prediction}")
+                         if hasattr(results["model"], "predict_proba"):
+                             probs = results["model"].predict_proba(sim_df)
+                             st.write("Probability Distribution:", probs)
+                    else:
+                         st.metric("Predicted Value", f"{prediction:.4f}")
+                         
+                except Exception as e:
+                    st.error(f"Simulation failed: {e}")
+
+    with tab3:
+        st.header("Insights & Advanced Analysis")
+        
+        # --- Auto-Segmentation Section ---
+        with st.container(border=True):
+             st.subheader("Smart Segmentation (Auto-Clustering)")
+             c_seg1, c_seg2 = st.columns([1, 3])
+             with c_seg1:
+                 st.info("Automatically group your data into clusters to find hidden patterns.")
+                 run_seg = st.button("Run Auto-Segmentation", key="run_segmentation", use_container_width=True)
+             
+             with c_seg2:
+                if run_seg:
+                    with st.spinner("Clustering data..."):
+                        try:
+                            # Select numeric features for clustering
+                            num_df = df.select_dtypes(include=[np.number]).dropna()
+                            if num_df.shape[1] < 2:
+                                st.warning("Need at least 2 numeric columns for clustering.")
+                            else:
+                                # Standardize (simple) and K-Means
+                                k = 4
+                                kmeans = KMeans(n_clusters=k, random_state=42)
+                                clusters = kmeans.fit_predict(num_df)
+                                
+                                # PCA for 2D visualization
+                                pca = PCA(n_components=2)
+                                components = pca.fit_transform(num_df)
+                                
+                                cluster_df = pd.DataFrame(components, columns=["PCA1", "PCA2"])
+                                cluster_df["Cluster"] = clusters.astype(str)
+                                
+                                fig_cluster = px.scatter(cluster_df, x="PCA1", y="PCA2", color="Cluster", 
+                                                        title=f"Automatic Segmentation (K={k})", template="plotly_white")
+                                st.plotly_chart(fig_cluster, use_container_width=True)
+                        except Exception as e:
+                            st.error(f"Segmentation failed: {e}")
+
+        st.divider()
+
+        st.subheader("AI Insights Generation")
+        
+        # Layout: Insights Display (Left, Wider) | Suggestion Panel (Right, Narrower)
+        col_left, col_right = st.columns([2.5, 1], gap="medium")
 
         with col_left:
-            st.markdown("### Generated Insights")
+            st.markdown("#### Generated Insights Results")
             if session["selected_insight_results"]:
                 for idx, insight in enumerate(session["selected_insight_results"][::-1]):
                     with st.container(border=True):
-                        st.markdown(f"**{insight['question']}**")
+                        st.markdown(f"**Q: {insight['question']}**")
                         st.markdown(insight["result"])
                         fig = guess_and_generate_chart(df, insight["result"])
                         if fig:
                             st.plotly_chart(fig, use_container_width=True, key=f"insight_chart_{idx}")
-                        st.markdown("---")
             else:
-                st.info("Please select an insight question from the right to view the results.")
-
+                st.info("Select an insight question from the panel on the right to view analysis here.")
         with col_right:
-            with st.container():
-             if "open_category_index_single" not in st.session_state:
-                st.session_state["open_category_index_single"] = None
+            st.markdown("#### Insight Categories")
+            with st.container(border=True): # Wrap suggestions in a clean box
+                 if "open_category_index_single" not in st.session_state:
+                    st.session_state["open_category_index_single"] = None
             
-             if not session["insight_categories"]:
-                try:
-                    preview = df
-                    llm = get_llm("groq")
+                 if not session["insight_categories"]:
+                    try:
+                        preview = df
+                        llm = get_llm("groq")
 
-                    prompt = f"""
-                    You are provided with a dataset preview and some representative sample rows.
-                    {preview}
+                        prompt = f"""
+                        You are provided with a dataset preview and some representative sample rows.
+                        {preview}
 
-                    Please generate 5-6 analytical insight categories with 4-6 detailed questions each.
-                    Return strictly in JSON format:
-                    [
-                        {{"title": "Category Name", "questions": ["Question 1", "Question 2", "Question 3"]}},
-                        ...
-                    ]
-                    """
+                        Please generate 5-6 analytical insight categories with 4-6 detailed questions each.
+                        Return strictly in JSON format:
+                        [
+                            {{"title": "Category Name", "questions": ["Question 1", "Question 2", "Question 3"]}},
+                            ...
+                        ]
+                        """
 
-                    response = llm(prompt)
-                    if hasattr(response, "content"):
-                        response = response.content
+                        response = llm(prompt)
+                        if hasattr(response, "content"):
+                            response = response.content
 
-                    json_string = re.search(r"\[.*\]", response, re.DOTALL).group(0)
-                    categories = json.loads(json_string)
-                    session["insight_categories"] = categories
-                    st.toast("Categories loaded successfully.")
-                    st.rerun()
-                except Exception as e:
-                    st.error(f"Insight suggestion failed: {e}")
-                    session["insight_categories"] = []
+                        json_string = re.search(r"\[.*\]", response, re.DOTALL).group(0)
+                        categories = json.loads(json_string)
+                        session["insight_categories"] = categories
+                        st.toast("Categories loaded successfully.")
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Insight suggestion failed: {e}")
+                        session["insight_categories"] = []
 
-             for idx, category in enumerate(session["insight_categories"]):
-                expanded = st.session_state["open_category_index_single"] == idx
-                with st.expander(f"{category['title']}", expanded=expanded):
-                    for question in category["questions"]:
-                        if st.button(f"{question}", key=f"insight_{idx}_{question}"):
-                            try:
-                                result = generate_insights(df, question, "groq")
-                                session["selected_insight_results"].append({"question": question, "result": result})
+                 for idx, category in enumerate(session["insight_categories"]):
+                    expanded = st.session_state["open_category_index_single"] == idx
+                    with st.expander(f"{category['title']}", expanded=expanded):
+                        for question in category["questions"]:
+                            if st.button(f"{question}", key=f"insight_{idx}_{question}"):
+                                try:
+                                    result = generate_insights(df, question, "groq")
+                                    session["selected_insight_results"].append({"question": question, "result": result})
 
-                                # 🔄 Sync with st.session_state so PDF export picks it up
-                                st.session_state["selected_insight_results"] = session["selected_insight_results"]
+                                    # 🔄 Sync with st.session_state so PDF export picks it up
+                                    st.session_state["selected_insight_results"] = session["selected_insight_results"]
 
-                                st.session_state["open_category_index_single"] = idx
-                                st.rerun()
-                            except Exception as e:
-                                 st.error(f"Insight generation failed: {e}")
-             st.markdown("</div>", unsafe_allow_html=True)
-    with tab3:
+                                    st.session_state["open_category_index_single"] = idx
+                                    st.rerun()
+                                except Exception as e:
+                                     st.error(f"Insight generation failed: {e}")
+            st.markdown("</div>", unsafe_allow_html=True)
+    with tab4:
         st.header("Visualizations")
 
         if not session.get("column_selection"):
@@ -335,103 +520,211 @@ def render_single_tabs():
             # save_chat(st.session_state.username, "ai", result["response"])
 
             st.rerun()
-
-
-    from utils.pdf_exporter import generate_pdf_report, export_to_pptx
-    from utils.pdf_helpers import format_chat_for_pdf
-
-    st.markdown("---")
-    st.subheader("Export Report")
-
-    if "report_counter" not in st.session_state:
-        st.session_state["report_counter"] = 0
-
-    col1, col2 = st.columns(2)
-
-    with col1:
-        if st.button("Export PDF Report"):
-            formatted_chat = format_chat_for_pdf(st.session_state.get("chat_history", []))
+        
+        # --- Overview Section ---
+    with tab5:
+        st.header('Business Dashboard & Export')
+        
+        # --- Overview Section ---
+        st.subheader("Dataset Overview & Health")
+        
+        # Calculate Data Quality metrics
+        missing_pct = df.isnull().mean().mean() * 100
+        duplicate_pct = df.duplicated().mean() * 100
+        
+        # Simple DQI Score (100 - penalties)
+        dqi_score = 100 - (missing_pct * 0.5) - (duplicate_pct * 0.5)
+        
+        with st.container(border=True):
+            k1, k2, k3, k4, k5 = st.columns(5)
+            k1.metric("Total Rows", df.shape[0])
+            k2.metric("Total Columns", df.shape[1])
+            k3.metric("Missing Values", f"{df.isnull().sum().sum()} ({missing_pct:.1f}%)")
+            k4.metric("Duplicates", f"{df.duplicated().sum()} ({duplicate_pct:.1f}%)")
+            k5.metric("Quality Score", f"{dqi_score:.1f}/100")
             
-            # ✅ Ensure insights is always a list
-            insights_dict = st.session_state.get("insights", {})
-            insights = list(insights_dict.values()) if isinstance(insights_dict, dict) else insights_dict
+            st.progress(max(0, min(100, int(dqi_score))), text="Overall Data Health")
+        
+        # --- Time Series / Date Analysis (if applicable) ---
+        date_cols = df.select_dtypes(include=['datetime', 'object']).columns
+        potential_dates = []
+        for col in date_cols:
+             if "date" in col.lower() or "time" in col.lower() or "year" in col.lower():
+                  potential_dates.append(col)
+        
+        if potential_dates:
+             st.divider()
+             st.subheader("Temporal Trends")
+             selected_date = st.selectbox("Select Date Column", potential_dates, key="dash_date_col")
+             try:
+                 df[selected_date] = pd.to_datetime(df[selected_date], errors='coerce')
+                 numeric_cols = df.select_dtypes(include=[np.number]).columns
+                 if not numeric_cols.empty:
+                     trend_target = st.selectbox("Select Metric to Trend", numeric_cols, key="dash_trend_target")
+                     trend_df = df.groupby(df[selected_date].dt.to_period("M"))[trend_target].sum().reset_index()
+                     trend_df[selected_date] = trend_df[selected_date].dt.to_timestamp()
+                     
+                     fig_trend = px.line(trend_df, x=selected_date, y=trend_target, title=f"Trend of {trend_target} over Time")
+                     st.plotly_chart(fig_trend, use_container_width=True)
+             except Exception as e:
+                 st.caption(f"Could not parse dates automatically: {e}")
 
-            df = st.session_state.get("df")
+        # --- Distribution Analysis ---
+        st.divider()
+        c1, c2 = st.columns(2)
+        
+        with c1:
+             st.subheader("Distribution Analysis")
+             numeric_cols = df.select_dtypes(include=[np.number]).columns
+             if not numeric_cols.empty:
+                 dist_col = st.selectbox("Select Numeric Column", numeric_cols, key="dash_dist_col")
+                 c1A, c1B = st.columns(2)
+                 
+                 with c1A:
+                    fig_hist = px.histogram(df, x=dist_col, title=f"Histogram of {dist_col}")
+                    st.plotly_chart(fig_hist, use_container_width=True)
+                 with c1B:
+                    fig_box = px.box(df, y=dist_col, title=f"Boxplot of {dist_col}")
+                    st.plotly_chart(fig_box, use_container_width=True)
+             else:
+                 st.info("No numeric columns found.")
 
-            session = {
-                "df": df,
-                "name": st.session_state.get("name", "Unnamed Dataset"),
-                "selected_insight_results": insights,
-                "chat_history": formatted_chat
-            }
+        with c2:
+             st.subheader("Categorical Distribution")
+             cat_cols = df.select_dtypes(include=['object', 'category']).columns
+             if not cat_cols.empty:
+                 cat_col = st.selectbox("Select Categorical Column", cat_cols, key="dash_cat_col")
+                 top_n = st.slider("Top N Categories", 5, 20, 10, key="dash_cat_topn")
+                 counts = df[cat_col].value_counts().nlargest(top_n).reset_index()
+                 counts.columns = [cat_col, "Count"]
+                 fig_bar = px.bar(counts, x=cat_col, y="Count", title=f"Top {top_n} {cat_col} Distribution", color="Count")
+                 st.plotly_chart(fig_bar, use_container_width=True)
+             else:
+                 st.info("No categorical columns found.")
 
-            output_path = generate_pdf_report(
-                session=session,
-                filename="final_analysis_report.pdf",
-                model_source="groq"  # ✅ pass the model source explicitly
-            )
+        # --- Missing Values Heatmap / Analysis ---
+        if df.isnull().sum().sum() > 0:
+            st.divider()
+            st.subheader("Missing Values Analysis")
+            missing_df = df.isnull().sum().reset_index()
+            missing_df.columns = ["Column", "Missing Count"]
+            missing_df = missing_df[missing_df["Missing Count"] > 0].sort_values("Missing Count", ascending=True)
+            
+            fig_missing = px.bar(missing_df, y="Column", x="Missing Count", orientation='h', title="Missing Values per Column", color="Missing Count")
+            st.plotly_chart(fig_missing, use_container_width=True)
 
-            with open(output_path, "rb") as f:
-                pdf_bytes = f.read()
+        st.divider()
+        
+        # --- Correlation Matrix ---
+        # --- Correlation Matrix ---
+        st.subheader("Correlation Matrix")
+        numeric_df = df.select_dtypes(include=['float64', 'int64'])
+        if not numeric_df.empty and numeric_df.shape[1] > 1:
+            corr = numeric_df.corr()
+            fig_corr = px.imshow(corr, text_auto=True, aspect="auto", color_continuous_scale='RdBu_r', title="Correlation Heatmap")
+            st.plotly_chart(fig_corr, use_container_width=True)
+        else:
+            st.info("Not enough numeric columns for correlation matrix.")
 
-            st.download_button(
-                label="Download PDF",
-                data=pdf_bytes,
-                file_name="final_analysis_report.pdf",
-                mime="application/pdf"
-            )
-            st.success("✅ PDF exported successfully!")
-            st.session_state["report_counter"] += 1
-            st.balloons()
+        # --- Outlier Analysis ---
+        st.divider()
+        st.subheader("Outlier Detection (IQR Method)")
+        
+        if not numeric_cols.empty:
+            outlier_col = st.selectbox("Select Column for Outliers", numeric_cols, key="dash_outlier_col")
+            
+            Q1 = df[outlier_col].quantile(0.25)
+            Q3 = df[outlier_col].quantile(0.75)
+            IQR = Q3 - Q1
+            lower_bound = Q1 - 1.5 * IQR
+            upper_bound = Q3 + 1.5 * IQR
+            
+            outliers = df[(df[outlier_col] < lower_bound) | (df[outlier_col] > upper_bound)]
+            
+            o1, o2 = st.columns([1, 2])
+            with o1:
+                st.metric("Outliers Found", outliers.shape[0], delta=f"{outliers.shape[0]/df.shape[0]*100:.1f}%")
+                st.write(f"**Bounds:** [{lower_bound:.2f}, {upper_bound:.2f}]")
+                
+            with o2:
+                fig_outlier_scatter = px.scatter(df, x=df.index, y=outlier_col, color=(df[outlier_col] < lower_bound) | (df[outlier_col] > upper_bound),
+                                               color_discrete_map={True: "red", False: "blue"}, title="Outlier Visualization")
+                st.plotly_chart(fig_outlier_scatter, use_container_width=True)
+            
+            if not outliers.empty:
+                with st.expander("View Top Outliers"):
+                    st.dataframe(outliers.sort_values(by=outlier_col, ascending=False).head(20), use_container_width=True)
+        else:
+            st.info("No numeric columns for outlier analysis.")
 
+        # --- Multi-Dimensional Analysis ---
+        st.divider()
+        st.subheader("Multi-Dimensional Relationship Explorer")
+        st.info("Explore relationships between up to 4 variables.")
+        
+        if len(numeric_cols) >= 2:
+            md1, md2, md3, md4 = st.columns(4)
+            x_dim = md1.selectbox("X-Axis", numeric_cols, index=0, key="md_x")
+            y_dim = md2.selectbox("Y-Axis", numeric_cols, index=1 if len(numeric_cols) > 1 else 0, key="md_y")
+            
+            # Optional Size and Color
+            size_dim = md3.selectbox("Size (Optional)", ["None"] + list(numeric_cols), key="md_size")
+            color_dim = md4.selectbox("Color (Optional)", ["None"] + list(df.columns), key="md_color")
+            
+            plot_kwargs = {"x": x_dim, "y": y_dim, "title": f"Multivariate: {x_dim} vs {y_dim}"}
+            if size_dim != "None":
+                plot_kwargs["size"] = size_dim
+            if color_dim != "None":
+                plot_kwargs["color"] = color_dim
+                
+            fig_multi = px.scatter(df, **plot_kwargs)
+            st.plotly_chart(fig_multi, use_container_width=True)
+        else:
+             st.info("Need at least 2 numeric columns for relationship explorer.")
 
+        st.divider()
 
-                        
-    # with col2:
-    #  if st.button("Export PPTX (Single Dataset)", key="export_single_pptx"):
-    #     try:
-    #         pptx_path = export_to_pptx(session)
-    #         with open(pptx_path, "rb") as f:
-    #             st.download_button("Download PPTX", f, file_name="single_dataset_report.pptx")
-    #     except Exception as e:
-    #         st.error(f"Failed to export PPTX: {e}")
+        # Export Logic (Moved here)
+        from utils.pdf_exporter import generate_pdf_report, export_to_pptx
+        from utils.pdf_helpers import format_chat_for_pdf
 
-    # if "email" in st.session_state:
-    #     user_email = st.session_state["email"]
-    #     upload_history = get_user_uploads(user_email)
-    #     chat_history = get_user_chats(user_email)
-    # else:
-    #     upload_history = []
-    #     chat_history = []
+        st.subheader("Export Report")
 
-    # with tab4:
-    #     st.markdown("### 📁 Upload History")
-    #     if upload_history:
-    #         for item in upload_history:
-    #             with st.container():
-    #                 col1, col2 = st.columns([1, 3])
-    #                 with col1:
-    #                     st.markdown("📄")
-    #                 with col2:
-    #                     st.markdown(f"**Filename:** `{item.get('filename', 'N/A')}`")
-    #                     st.markdown(f"**Uploaded on:** `{item.get('timestamp', 'N/A')}`")
-    #                 st.markdown("---")
-    #     else:
-    #         st.info("No uploads found.")
+        if "report_counter" not in st.session_state:
+            st.session_state["report_counter"] = 0
 
-    #     st.markdown("### 💬 Chat History")
-    #     if chat_history:
-    #         for chat in chat_history:
-    #             with st.container():
-    #                 st.markdown(
-    #                     f"""
-    #                     <div style="background-color:#f0f2f6; padding:10px; border-radius:10px; margin-bottom:10px;">
-    #                         <strong>🕒 {chat.get("timestamp", "N/A")}</strong><br>
-    #                         <span style="color:#444;">💬 <b>User:</b> {chat.get("prompt", "")}</span><br>
-    #                         <span style="color:#777;">🤖 <b>Assistant:</b> {chat.get("response", "")}</span>
-    #                     </div>
-    #                     """,
-    #                     unsafe_allow_html=True,
-    #                 )
-    #     else:
-    #         st.info("No chat history found.")
+        col1, col2 = st.columns(2)
+
+        with col1:
+            if st.button("Export PDF Report", key="pdf_export_tab5"):
+                formatted_chat = format_chat_for_pdf(st.session_state.get("chat_history", []))
+                
+                insights_dict = st.session_state.get("insights", {})
+                insights = list(insights_dict.values()) if isinstance(insights_dict, dict) else insights_dict
+
+                session = {
+                    "df": df,
+                    "name": st.session_state.get("name", "Unnamed Dataset"),
+                    "selected_insight_results": insights,
+                    "chat_history": formatted_chat
+                }
+
+                output_path = generate_pdf_report(
+                    session=session,
+                    filename="final_analysis_report.pdf",
+                    model_source="groq"  
+                )
+
+                with open(output_path, "rb") as f:
+                    pdf_bytes = f.read()
+
+                st.download_button(
+                    label="Download PDF",
+                    data=pdf_bytes,
+                    file_name="final_analysis_report.pdf",
+                    mime="application/pdf"
+                )
+                st.success("PDF exported successfully!")
+                st.session_state["report_counter"] += 1
+                st.balloons()
+        

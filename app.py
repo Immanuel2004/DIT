@@ -180,4 +180,3 @@ with st.sidebar:
         st.success("You have been logged out.")
         st.rerun()
         st.balloons()
-

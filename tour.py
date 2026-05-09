@@ -79,141 +79,103 @@ def inject_auth_css():
     """, unsafe_allow_html=True)
 
 
-import streamlit as st
-
 def render_guided_tour():
     inject_auth_css()
-    st.title("Welcome to the Data2Decision Guided Tour")
-    st.markdown("""
-    ### What is Data2Decision?
-    **Data2Decision** is an LLM-powered data exploration and decision support platform for structured datasets.  
-    It enables analysts, business users, and researchers to quickly derive actionable insights, build predictive models, and generate stakeholder-ready reports.  
-    The platform supports both **single dataset workflows** and **comparison between datasets**, making it versatile for various business scenarios.
+    st.title("Welcome to the Data2Decision")
 
-    **Use Cases in Industry:**  
-    - Customer segmentation and churn analysis  
-    - Sales and revenue forecasting  
-    - Operational performance monitoring  
-    - Comparative market analysis  
-    - Data-driven decision-making for strategy and operations
+    # --- Intro ---
+    st.markdown("""
+    ### Why Data2Decision?
+    Every business drowns in **structured data** — sales numbers, customer records, operations logs.  
+    The challenge? **Turning raw data into decisions.**  
+
+    **Data2Decision** helps you:  
+    - Explore datasets without coding  
+    - Compare multiple datasets side by side  
+    - Train predictive models automatically  
+    - Extract **LLM-powered insights** (trends, anomalies, correlations)  
+    - Present results in **dashboards, PDFs, or PowerPoints**  
+
+    Think of it as your **analyst + data scientist + storyteller in one platform**.
     """)
 
-
-    # --- Structured Overview Table ---
-    st.markdown("### Key Features and Workflow Overview")
+    # --- Overview Table ---
+    st.markdown("### The Workflow at a Glance")
     table_data = [
-        {
-            "Tab": "Data Information & EDA",
-            "Workflow": "Single / Comparison",
-            "Key Features": "Data summary, column selection, missing values, outliers, schema alignment",
-            "Practical Application": "Prepares datasets for analysis, harmonizes multiple datasets for comparison"
-        },
-        {
-            "Tab": "ML Model Training & Evaluation",
-            "Workflow": "Single / Comparison",
-            "Key Features": "Problem type detection, model training, metric evaluation, SHAP-based interpretation",
-            "Practical Application": "Enables selection of optimal models and predictive analysis across datasets"
-        },
-        {
-            "Tab": "Insights",
-            "Workflow": "Single / Comparison",
-            "Key Features": "LLM-driven trend detection, anomalies, correlations, cross-dataset insights",
-            "Practical Application": "Turns raw data into actionable knowledge for strategic decisions"
-        },
-        {
-            "Tab": "Visualizations",
-            "Workflow": "Single / Comparison",
-            "Key Features": "Interactive charts (bar, line, scatter, box, pie), side-by-side comparison",
-            "Practical Application": "Supports data storytelling and visual pattern recognition"
-        },
-        {
-            "Tab": "Business Dashboard & Export",
-            "Workflow": "Single / Comparison",
-            "Key Features": "Report compilation, PDF/PPT export, comparative dashboards",
-            "Practical Application": "Communicates insights to stakeholders and supports decision-making"
-        },
+        ["Data Info & EDA", "Single / Comparison", 
+         "Summarize data, find missing values, align schemas", 
+         "Solve: messy data, schema mismatches"],
+        ["ML Model Training", "Single / Comparison", 
+         "Auto problem detection, train models, SHAP interpretation", 
+         "Solve: picking the right model & explaining results"],
+        ["Insights", "Single / Comparison", 
+         "LLM detects trends, anomalies, correlations", 
+         "Solve: extracting meaning from raw numbers"],
+        ["Visualizations", "Single / Comparison", 
+         "Interactive charts, side-by-side comparisons", 
+         "Solve: spotting patterns & communicating clearly"],
+        ["Dashboard & Export", "Single / Comparison", 
+         "Compile results, export to PDF", 
+         "Solve: presenting findings to stakeholders"]
     ]
-
     st.table(table_data)
 
-    # --- Guided Tour Explanation ---
-
-
-    with st.expander("Step 1: Data Information & EDA", expanded=False):
+    # --- Workflow Steps ---
+    with st.expander("Step 1: Data Info & EDA"):
         st.markdown("""
-        **Single Dataset Workflow:**  
-        - View dataset summary, row and column counts, and data types.  
-        - Detect missing values, outliers, and distribution anomalies.  
-        - Select relevant columns for analysis.  
+        **The Problem:** Datasets are often messy — missing values, inconsistent formats, mismatched schemas.  
+        **How Data2Decision Helps:**  
+        - **Single dataset:** View summaries, detect missing values/outliers, select relevant columns.  
+        - **Comparison:** Align multiple datasets, detect schema mismatches, harmonize for fair comparison.  
 
-        **Comparison Workflow:**  
-        - Upload and align multiple datasets.  
-        - Identify schema mismatches, missing columns, and data inconsistencies.  
-        - Prepare datasets for side-by-side analysis.  
-
-        **Practical Application:** Helps analysts clean, understand, and harmonize data before deeper exploration.
+        You start with **clean, structured, analysis-ready data**.
         """)
-        st.info("This tab ensures that datasets are ready for analysis, whether single or comparative, providing a robust foundation for downstream tasks.")
 
-    with st.expander("Step 2: ML Model Training & Evaluation", expanded=False):
+    with st.expander("Step 2: ML Model Training & Evaluation"):
         st.markdown("""
-        **Single Dataset Workflow:**  
-        - Automatically detect problem type (classification, regression, clustering).  
-        - Train multiple models and compare performance metrics.  
-        - Use SHAP-based feature importance to interpret models.  
+        **The Problem:** Choosing the right model is hard — regression, classification, clustering? Which performs best?  
+        **How Data2Decision Helps:**  
+        - Auto-detects the **problem type**.  
+        - Trains multiple models & compares performance.  
+        - Uses **SHAP** to explain which features matter most.  
+        - Works across **multiple datasets** for cross-comparison.  
 
-        **Comparison Workflow:**  
-        - Train models on multiple datasets and evaluate cross-dataset performance.  
-        - Compare predictive accuracy, RMSE, R², or silhouette scores across datasets.  
-
-        **Practical Application:** Empowers data teams to select optimal algorithms and tune models for business-relevant predictions.
+        You quickly identify the **best model with interpretable results**.
         """)
-        st.warning("This tab provides a comprehensive machine learning workflow for both single and comparison datasets, enabling predictive analytics and actionable insights.")
 
-    with st.expander("Step 3: Generate Insights", expanded=False):
+    with st.expander("Step 3: Insights"):
         st.markdown("""
-        **Single Dataset Workflow:**  
-        - Generate structured insights using LLM-driven analysis.  
-        - Surface trends, anomalies, correlations, and recommendations automatically.  
+        **The Problem:** Large tables of numbers don’t tell a story. Stakeholders want answers, not raw data.  
+        **How Data2Decision Helps:**  
+        - LLM highlights **trends, anomalies, and correlations**.  
+        - In comparison mode, shows **differences, risks, or improvements** across datasets.  
 
-        **Comparison Workflow:**  
-        - Compare key metrics and trends across datasets.  
-        - Identify divergences, improvements, or risks between datasets.  
-
-        **Practical Application:** Converts raw data into actionable knowledge for strategic and operational decisions.
+        Transforms raw metrics into **clear, decision-ready insights**.
         """)
-        st.success("Insights are generated programmatically using LLMs to highlight patterns, anomalies, and actionable takeaways.")
 
-    with st.expander("Step 4: Build Visualizations", expanded=False):
+    with st.expander("Step 4: Visualizations"):
         st.markdown("""
-        **Single Dataset Workflow:**  
-        - Create charts (bar, line, scatter, box, pie) for exploratory analysis.  
-        - Interactive plotting helps detect patterns, clusters, or outliers.  
+        **The Problem:** Insights need visuals to stick. Patterns often hide until you *see* them.  
+        **How Data2Decision Helps:**  
+        - Generate interactive charts (bar, line, scatter, box, pie).  
+        - Compare datasets side by side or overlay trends.  
 
-        **Comparison Workflow:**  
-        - Visualize side-by-side dataset trends and differences.  
-        - Overlay charts for easy comparative analysis.  
-
-        **Practical Application:** Supports data-driven storytelling, reporting, and stakeholder presentations.
+        You get **data storytelling tools** that make patterns obvious.
         """)
-        st.info("Visualizations are dynamically generated and fully interactive, aiding deeper understanding of dataset relationships and trends.")
 
-    with st.expander("Step 5: Business Dashboard & Export", expanded=False):
+    with st.expander("Step 5: Dashboard & Export"):
         st.markdown("""
-        **Single Dataset Workflow:**  
-        - Compile insights, metrics, and visualizations into a comprehensive report.  
-        - Export to PDF or PowerPoint for presentations and documentation.  
+        **The Problem:** Great analysis is wasted if you can’t share it clearly.  
+        **How Data2Decision Helps:**  
+        - Compiles insights, visuals, and models into a **business-ready dashboard**.  
+        - Export directly to **PDF or PowerPoint** for presentations.  
+        - Comparative dashboards highlight key differences.  
 
-        **Comparison Workflow:**  
-        - Generate comparative dashboards highlighting differences and trends.  
-        - Export comparative reports to support strategic decision-making.  
-
-        **Practical Application:** Enables seamless communication of findings and supports executive-level decision-making.
+        You deliver **executive-ready reports** without extra effort.
         """)
-        st.success("Reports are LLM-driven, structured, and ready for stakeholder consumption with both single and comparative analyses integrated.")
 
-    st.markdown("---")
-    st.info("You are now ready to navigate through the tabs and explore the full capabilities of Data2Decision.")
+    # --- Closing ---
+    st.success("You’re ready! Each tab solves a real-world problem — from cleaning messy data to delivering polished reports.")
     if st.button("Go to Dashboard"):
         st.query_params.update(page="Dashboard")
         st.rerun()

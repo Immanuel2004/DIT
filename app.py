@@ -94,14 +94,13 @@ if "logged_in" not in st.session_state:
     st.session_state.role = ""
 
 if not st.session_state.logged_in:
+    inject_auth_css()
     st.title("Authentication")
     auth_mode = st.radio("Select Option", ["Login", "Signup"], horizontal=True)
     if auth_mode == "Login":
-        inject_auth_css()
         login()
     else:
         signup()
-        inject_auth_css()
     st.stop()
 
 

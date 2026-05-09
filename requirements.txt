@@ -29,6 +29,10 @@ pycaret
 plotly
 shap
 joblib
+seaborn
+xgboost
+SciPy
+
 
 numpy==2.2.0
 scipy==1.11.4
